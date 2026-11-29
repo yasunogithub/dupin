@@ -626,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn extensions_folder_result_reveals_the_control_on_the_extensions_page() {
+    fn extensions_folder_is_indexed_under_its_current_page() {
         let mut runtime = app();
         runtime.frame(0.0);
         click(&mut runtime, FIELD);
@@ -634,9 +634,17 @@ mod tests {
         runtime.frame(0.0);
         assert!(runtime.find("page-extensions-matches").is_some());
         assert!(runtime.find("page-search-matches").is_none());
-        press(&mut runtime, Key::Enter);
-        runtime.frame(1.0);
-        assert!(runtime.find(&anchor("Extensions folder")).is_some());
+        // Checking the destination here avoids opening macOS permissions / pasteboard
+        // from the headless test process; the control itself is exercised in the page tests.
+        runtime.update(|state, _| {
+            let hit = results(state)
+                .into_iter()
+                .next()
+                .expect("Extensions folder result");
+            assert!(hit.page == Page::Extensions);
+            assert_eq!(hit.target, Some(anchor("Extensions folder")));
+        });
+        runtime.frame(0.0);
     }
 
     #[test]
