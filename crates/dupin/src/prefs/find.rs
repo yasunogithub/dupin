@@ -103,7 +103,11 @@ const SETTINGS: &[(Page, &str, &str)] = &[
         "text expansion snippet スニペット",
     ),
     (Page::Search, "Window Management", "move resize tile ウィンドウ"),
-    (Page::Search, "Extensions", "toggle enable plugins 拡張機能"),
+    (
+        Page::Extensions,
+        "Extensions folder",
+        "toggle enable plugins directory 拡張機能 フォルダ",
+    ),
     (
         Page::Appearance,
         "Palette",
@@ -282,8 +286,8 @@ pub(super) fn results(s: &Prefs) -> Vec<ResultRow> {
         );
     }
     if s.access.is_some() {
-        for (i, extension) in s.installed.iter().enumerate() {
-            let (title, words) = (&extension.name, &extension.keyword);
+        for (i, extension) in s.extensions.0.iter().enumerate() {
+            let (title, words) = (&extension.title, &extension.keyword);
             consider(
                 Page::Extensions,
                 title,
@@ -619,6 +623,20 @@ mod tests {
             }
         });
         runtime.frame(0.0);
+    }
+
+    #[test]
+    fn extensions_folder_result_reveals_the_control_on_the_extensions_page() {
+        let mut runtime = app();
+        runtime.frame(0.0);
+        click(&mut runtime, FIELD);
+        runtime.paste("ext fold");
+        runtime.frame(0.0);
+        assert!(runtime.find("page-extensions-matches").is_some());
+        assert!(runtime.find("page-search-matches").is_none());
+        press(&mut runtime, Key::Enter);
+        runtime.frame(1.0);
+        assert!(runtime.find(&anchor("Extensions folder")).is_some());
     }
 
     #[test]
