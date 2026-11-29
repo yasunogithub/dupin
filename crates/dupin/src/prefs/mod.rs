@@ -6,6 +6,7 @@
 mod appearance;
 mod controls;
 mod extensions;
+mod find;
 mod general;
 mod permissions;
 mod search;
@@ -92,6 +93,7 @@ pub struct Prefs {
     config: Config,
     current: Rc<RefCell<Config>>,
     page: Page,
+    find: find::Find,
     recorders: [ShortcutRecorderState; 2],
     shortcut_problems: [Option<String>; 2],
     binding: Arc<Binding>,
@@ -147,6 +149,7 @@ impl Prefs {
             config,
             current,
             page: Page::General,
+            find: Default::default(),
             recorders,
             shortcut_problems: [None, None],
             binding,
@@ -181,6 +184,7 @@ impl Prefs {
     fn show(&mut self, page: Page) {
         self.welcome = None;
         self.page = page;
+        self.find = Default::default();
         self.refresh_permissions();
     }
 
@@ -265,6 +269,7 @@ impl Prefs {
     pub fn closed(&mut self, _: &mut Tx) {
         // Closing the window ends the welcome, so ⌘, next opens Settings itself.
         self.welcome = None;
+        self.find = Default::default();
         // Queue the decision so Rune publishes Settings' hidden state before it runs.
         self.panel.update(Ui::resume_restart);
     }
@@ -335,19 +340,30 @@ fn config_lock_note(settings: &crate::settings::Service) -> &'static str {
 pub fn view(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
     let k = rune_theme_opencode::kit(cx.system_dark());
     let hair = 1.0 / cx.env().scale;
-    let rows = match (s.welcome, s.page) {
-        (Some(step), _) => welcome::page(s, k, hair, step),
-        (None, Page::General) => general::page(s, k, hair),
-        (None, Page::Search) => search::page(s, k, hair),
-        (None, Page::Appearance) => appearance::page(s, k, cx.system_dark()),
-        (None, Page::Extensions) => extensions::problem(s, k)
-            .into_iter()
-            .chain(extensions::page(s, k, hair))
-            .collect(),
-        (None, Page::Permissions) => permissions::page(s, k, hair),
-        (None, Page::Updates) => updates::page(s, k, hair),
+    let finding = s.welcome.is_none() && s.find.active();
+    let matches = if finding { find::results(s) } else { Vec::new() };
+    let sidebar = sidebar(s, k, &matches);
+    let rows = if finding {
+        find::rows(s, k, matches)
+    } else {
+        match (s.welcome, s.page) {
+            (Some(step), _) => welcome::page(s, k, hair, step),
+            (None, Page::General) => general::page(s, k, hair),
+            (None, Page::Search) => search::page(s, k, hair),
+            (None, Page::Appearance) => appearance::page(s, k, cx.system_dark()),
+            (None, Page::Extensions) => extensions::problem(s, k)
+                .into_iter()
+                .chain(extensions::page(s, k, hair))
+                .collect(),
+            (None, Page::Permissions) => permissions::page(s, k, hair),
+            (None, Page::Updates) => updates::page(s, k, hair),
+        }
     };
-    let title = s.welcome.map_or(s.page.title(), welcome::Step::title);
+    let title = if finding {
+        "Search Results"
+    } else {
+        s.welcome.map_or(s.page.title(), welcome::Step::title)
+    };
     let panel = col()
         .key("panel")
         .role("main")
@@ -373,11 +389,23 @@ pub fn view(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
                         .role("heading")
                         .font(k.ty.body_medium)
                         .color(k.c.text_base),
-                ),
+                )
+                .children(s.find.revealed.as_ref().map(|name| {
+                    row()
+                        .key("revealed-setting")
+                        .ml(12.0)
+                        .px(8.0)
+                        .h(23.0)
+                        .center_y()
+                        .min_w(0.0)
+                        .radius(k.radius.sm)
+                        .fill(k.alpha(k.c.text_accent, 0.13))
+                        .child(text(name).font(k.ty.small).color(k.c.text_accent).truncate())
+                })),
         )
         .child(
             col()
-                .key("page-body")
+                .key(if finding { "search-body" } else { "page-body" })
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
@@ -390,6 +418,7 @@ pub fn view(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
                         ("hotkey-problem", s.hotkey_problem.as_deref()),
                     ]
                     .into_iter()
+                    .filter(|_| !finding)
                     .filter_map(|(key, problem)| Some((key, problem?)))
                     .map(|(key, problem)| {
                         text(problem)
@@ -408,11 +437,11 @@ pub fn view(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
         .w_full()
         .h_full()
         .fill(k.c.bg_deep)
-        .child(sidebar(s, k))
+        .child(sidebar)
         .child(panel)
 }
 
-fn sidebar(s: &Prefs, k: &Kit) -> El {
+fn sidebar(s: &Prefs, k: &Kit, matches: &[find::ResultRow]) -> El {
     let c = &k.c;
     let mut pages = col()
         .key("pages")
@@ -421,11 +450,14 @@ fn sidebar(s: &Prefs, k: &Kit) -> El {
         .focus_follows()
         .gap(4.0);
     let permissions = permissions::available().then_some(Page::Permissions);
+    let selected = find::selected_page(s, matches);
     for page in [Page::General, Page::Search, Page::Appearance, Page::Extensions]
         .into_iter()
         .chain(permissions)
     {
-        let on = s.welcome.is_none() && s.page == page;
+        let on = s.welcome.is_none() && !s.find.active() && s.page == page;
+        let count = find::page_match_count(matches, page);
+        let highlighted = selected == Some(page) || on && s.find.revealed.is_some();
         let mut item = row()
             .key(page.key())
             .role("listitem")
@@ -441,14 +473,41 @@ fn sidebar(s: &Prefs, k: &Kit) -> El {
             .hover(c.hover)
             .press(c.pressed)
             .on_press(move |s: &mut Prefs| s.show(page))
-            .child(icon(page.icon(), 16.0).color(if on { c.icon_base } else { c.icon_muted }))
+            .child(icon(page.icon(), 16.0).color(if highlighted {
+                c.icon_accent
+            } else if on {
+                c.icon_base
+            } else {
+                c.icon_muted
+            }))
             .child(
                 text(page.title())
                     .font(k.ty.ui)
-                    .color(if on { c.text_base } else { c.text_muted })
+                    .color(if highlighted {
+                        c.text_accent
+                    } else if on || count > 0 {
+                        c.text_base
+                    } else {
+                        c.text_muted
+                    })
+                    .grow(1.0)
+                    .min_w(0.0)
                     .truncate(),
-            );
-        if on {
+            )
+            .children((count > 0).then(|| {
+                row()
+                    .key(format!("{}-matches", page.key()))
+                    .min_w(20.0)
+                    .h(18.0)
+                    .px(4.0)
+                    .center()
+                    .radius(k.radius.sm)
+                    .fill(k.alpha(c.text_accent, 0.13))
+                    .child(text(count.to_string()).font(k.ty.small).color(c.text_accent))
+            }));
+        if highlighted {
+            item = item.fill(k.alpha(c.text_accent, 0.13));
+        } else if on {
             item = item.fill(c.layer_02);
         }
         pages = pages.child(item);
@@ -470,11 +529,14 @@ fn sidebar(s: &Prefs, k: &Kit) -> El {
         .pl(10.0)
         .pr(6.0)
         .window_drag()
+        .children(s.welcome.is_none().then(|| find::field(s, k)))
         .child(pages)
         .child(el().grow(1.0))
         .child(
-            footer_link(k, "show-welcome", "Show Welcome")
-                .on_press(|s: &mut Prefs| s.welcome = Some(welcome::Step::Hotkey)),
+            footer_link(k, "show-welcome", "Show Welcome").on_press(|s: &mut Prefs| {
+                s.find = Default::default();
+                s.welcome = Some(welcome::Step::Hotkey);
+            }),
         )
         .child(
             footer_link(k, "open-snapshots", "Open Snapshots")
@@ -514,7 +576,11 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    fn state(current: Rc<RefCell<Config>>, settings: Arc<crate::settings::Service>, welcome: bool) -> Prefs {
+    pub(super) fn state(
+        current: Rc<RefCell<Config>>,
+        settings: Arc<crate::settings::Service>,
+        welcome: bool,
+    ) -> Prefs {
         let panel = rune::App::new(rune::AppSpec::new(
             "test panel",
             (1.0, 1.0),

@@ -74,6 +74,7 @@ pub(crate) fn run() {
 
     // The settings window: an ordinary titled window, made when ⌘, first opens it.
     let prefs = App::new(AppSpec {
+        on_key: Some(prefs::Prefs::search_shortcut),
         fonts,
         families: FAMILIES,
         ..AppSpec::new("Dupin Settings", prefs::SIZE, || unreachable!(), prefs::view)

@@ -896,6 +896,8 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "unicode-normalization",
+ "unicode-segmentation",
  "wgpu",
 ]
 

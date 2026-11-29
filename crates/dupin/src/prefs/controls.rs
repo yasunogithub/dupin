@@ -152,6 +152,7 @@ pub(super) fn setting_with_lock(
         );
     }
     row()
+        .key(super::find::anchor(label))
         .w_full()
         .min_h(if detail.is_some() { 60.0 } else { 48.0 })
         .px(ROW_PX)
